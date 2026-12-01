@@ -1,0 +1,376 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Aidentika Studio — AI Генератор серий карточек и видео</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <div class="brand">
+        <span class="brand-spark" aria-hidden="true">✦</span>
+        <span class="brand-name">Aidentika</span>
+        <span class="brand-tag">Studio</span>
+      </div>
+      <span class="api-pill" title="Работает через vibecode.moe SDK (Images + Video)">
+        <span class="status-dot"></span>
+        vibecode.moe
+      </span>
+    </div>
+    <div class="topbar-right">
+      <span class="paste-hint" title="Вы можете вставить картинку из буфера обмена в любой момент">
+        ⌘V / Ctrl+V для вставки фото
+      </span>
+      <button id="themeToggle" class="icon-btn" type="button" title="Переключить тему">
+        <span id="themeIcon">☀️</span>
+        <span id="themeLabel">Светлая</span>
+      </button>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <!-- PANEL 1: UPLOAD -->
+    <section class="panel panel-upload">
+      <div class="panel-header">
+        <div class="panel-title-wrap">
+          <span class="step-badge">1</span>
+          <h2>Ваш товар</h2>
+        </div>
+        <span id="uploadCounter" class="muted-counter">0 / 4</span>
+      </div>
+
+      <div class="panel-body">
+        <div id="productDropzone" class="dropzone" tabindex="0" role="button" aria-label="Загрузить фото товара">
+          <input id="productFileInput" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden />
+          <div class="dropzone-icon">＋</div>
+          <div class="dropzone-title">Выбрать или перетащить фото</div>
+          <div class="dropzone-sub">До 4 фото товара (товар + упаковка) или <strong>⌘+V</strong></div>
+        </div>
+
+        <div id="productPreviewGrid" class="preview-grid hidden"></div>
+
+        <div id="aiAnalyzeBox" class="ai-analyze-box hidden">
+          <button id="analyzeBtn" class="btn-secondary full-width" type="button">
+            <span class="spark-inline">✦</span>
+            <span id="analyzeBtnText">AI-анализ: план серии и тексты</span>
+          </button>
+          <p class="field-hint">Определит товар и характеристики с фото, заполнит слайды и сценарий видео.</p>
+        </div>
+
+        <!-- Reference Dropzone (only for 'reference' mode) -->
+        <div id="referenceSection" class="reference-section hidden">
+          <div class="section-divider"></div>
+          <div class="sub-header">
+            <h3>Референс (пример дизайна)</h3>
+            <span class="badge-accent">Обязательно</span>
+          </div>
+          <div id="refDropzone" class="dropzone dropzone-compact" tabindex="0" role="button">
+            <input id="refFileInput" type="file" accept="image/png,image/jpeg,image/webp" hidden />
+            <div class="dropzone-icon">🖼</div>
+            <div class="dropzone-title">Загрузить референс карточки</div>
+            <div class="dropzone-sub">Стиль, цвета и композиция перенесутся на ваш товар</div>
+          </div>
+          <div id="refPreviewWrap" class="ref-preview-wrap hidden"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- PANEL 2: SETTINGS -->
+    <section class="panel panel-settings">
+      <div class="panel-header">
+        <div class="panel-title-wrap">
+          <span class="step-badge">2</span>
+          <h2>Настройте генерацию</h2>
+        </div>
+      </div>
+
+      <div class="panel-body">
+        <!-- Mode Selector -->
+        <div class="field-group">
+          <label class="field-label">Тип контента</label>
+          <div class="mode-tabs" id="modeTabs" role="tablist">
+            <button type="button" class="mode-tab active" data-mode="series">✦ Серия</button>
+            <button type="button" class="mode-tab" data-mode="card">Карточка</button>
+            <button type="button" class="mode-tab" data-mode="photo">Фото</button>
+            <button type="button" class="mode-tab" data-mode="reference">По референсу</button>
+            <button type="button" class="mode-tab" data-mode="review">Отзыв</button>
+            <button type="button" class="mode-tab" data-mode="model">На модели</button>
+            <button type="button" class="mode-tab" data-mode="video">🎬 Видео</button>
+          </div>
+          <p id="modeDescription" class="field-hint">
+            AI-воронка: серия от 1 до 7 карточек в едином брендовом стиле (+ опциональная видео-обложка).
+          </p>
+        </div>
+
+        <!-- SERIES CARD COUNT & PLANNER -->
+        <div id="seriesSection" class="series-box">
+          <div class="field-group">
+            <div class="label-row">
+              <label class="field-label">Сколько карточек сгенерировать</label>
+              <span id="seriesCountBadge" class="badge-accent">3 слайда</span>
+            </div>
+            <div class="count-picker" id="seriesCountPicker">
+              <button type="button" class="cnt-btn" data-count="1">1</button>
+              <button type="button" class="cnt-btn" data-count="2">2</button>
+              <button type="button" class="cnt-btn active" data-count="3">3</button>
+              <button type="button" class="cnt-btn" data-count="4">4</button>
+              <button type="button" class="cnt-btn" data-count="5">5</button>
+              <button type="button" class="cnt-btn" data-count="6">6</button>
+              <button type="button" class="cnt-btn" data-count="7">7</button>
+            </div>
+          </div>
+
+          <details id="slidesPlanDetails" class="slides-details">
+            <summary>
+              <span>План слайдов серии <span class="opt-tag">(настройте при желании)</span></span>
+            </summary>
+            <div id="slidesPlanList" class="slides-plan-list"></div>
+          </details>
+        </div>
+
+        <!-- Style Presets (for image modes) -->
+        <div id="imageStyleSection" class="field-group">
+          <label class="field-label">Стиль и сцена</label>
+          <div id="styleChips" class="chip-grid"></div>
+        </div>
+
+        <!-- Card Copy (Series cover, Card & Reference modes) -->
+        <div id="infographicFields" class="field-group card-copy-box">
+          <div class="label-row">
+            <label class="field-label" for="titleInput">Заголовок и преимущества <span class="opt-tag">опционально</span></label>
+            <button type="button" id="clearCopyBtn" class="text-btn">Очистить</button>
+          </div>
+          <input
+            id="titleInput"
+            type="text"
+            class="text-input"
+            maxlength="80"
+            placeholder="Заголовок обложки, напр.: LED лампа BELTOMS 7W"
+          />
+          <div class="benefits-grid">
+            <input type="text" class="text-input benefit-input" maxlength="50" placeholder="Преимущество 1 (напр. Цоколь E27 · 7000K)" />
+            <input type="text" class="text-input benefit-input" maxlength="50" placeholder="Преимущество 2 (напр. Экономия до 90%)" />
+            <input type="text" class="text-input benefit-input" maxlength="50" placeholder="Преимущество 3 (напр. Ресурс 25 000 часов)" />
+          </div>
+        </div>
+
+        <!-- Custom Prompt -->
+        <div id="imagePromptSection" class="field-group">
+          <label class="field-label" for="promptInput">Общие пожелания к сцене <span class="opt-tag">опционально</span></label>
+          <textarea
+            id="promptInput"
+            class="textarea-input"
+            rows="2"
+            placeholder="Например: покажи товар вместе с фирменной коробкой на светлом подиуме, фиолетово-жёлтые акценты..."
+          ></textarea>
+        </div>
+
+        <!-- Image Technical Parameters -->
+        <div id="imageParamsSection" class="field-group">
+          <div class="params-grid">
+            <div class="field-group">
+              <label class="field-label" for="aspectSelect">Формат</label>
+              <select id="aspectSelect" class="select-input">
+                <option value="3:4" selected>3:4 (WB / Ozon)</option>
+                <option value="1:1">1:1 (Квадрат)</option>
+                <option value="9:16">9:16 (Сторис)</option>
+                <option value="16:9">16:9 (Баннер)</option>
+              </select>
+            </div>
+
+            <div class="field-group">
+              <label class="field-label" for="qualitySelect">Качество фото</label>
+              <select id="qualitySelect" class="select-input">
+                <option value="1K" selected>1K (Стандарт)</option>
+                <option value="2K">2K (HD)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="params-grid params-model-row" id="modelAndVariantsRow">
+            <div class="field-group">
+              <label class="field-label" for="modelSelect">Модель изображений</label>
+              <select id="modelSelect" class="select-input">
+                <option value="nano-banana-2">Nano Banana 2 ($0.039 · Рекомендуем)</option>
+              </select>
+            </div>
+
+            <div class="field-group hidden" id="variantsGroup">
+              <label class="field-label">Варианты</label>
+              <div class="variants-picker" id="variantsPicker">
+                <button type="button" class="var-btn active" data-val="1">×1</button>
+                <button type="button" class="var-btn" data-val="2">×2</button>
+                <button type="button" class="var-btn" data-val="3">×3</button>
+                <button type="button" class="var-btn" data-val="4">×4</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- VIDEO ADD-ON / DEDICATED VIDEO SECTION -->
+        <div id="videoSection" class="video-card">
+          <div class="video-toggle-row" id="videoToggleRow">
+            <div class="video-toggle-info">
+              <span class="video-icon">🎬</span>
+              <div>
+                <div class="video-title">Добавить видео-обложку</div>
+                <div class="video-sub">Короткий промо-ролик MP4 для карточки маркетплейса</div>
+              </div>
+            </div>
+            <label class="switch" aria-label="Добавить видео">
+              <input type="checkbox" id="includeVideoToggle" />
+              <span class="slider"></span>
+            </label>
+          </div>
+
+          <div id="videoSettingsBody" class="video-settings-body hidden">
+            <div class="field-group">
+              <label class="field-label">Стиль движения камеры</label>
+              <div id="videoStyleChips" class="chip-grid"></div>
+            </div>
+
+            <div class="field-group">
+              <label class="field-label" for="videoModelSelect">Видео-модель</label>
+              <select id="videoModelSelect" class="select-input"></select>
+            </div>
+
+            <div class="params-grid">
+              <div class="field-group">
+                <label class="field-label" for="videoDurationSelect">Длительность</label>
+                <select id="videoDurationSelect" class="select-input"></select>
+              </div>
+              <div class="field-group">
+                <label class="field-label" for="videoResolutionSelect">Разрешение</label>
+                <select id="videoResolutionSelect" class="select-input"></select>
+              </div>
+            </div>
+
+            <div class="field-group" id="videoSourceGroup">
+              <label class="field-label" for="videoSourceSelect">Стартовый кадр видео</label>
+              <select id="videoSourceSelect" class="select-input">
+                <option value="cover" selected>Из сгенерированной обложки (Слайд 1)</option>
+                <option value="original">Из исходного фото товара</option>
+              </select>
+            </div>
+
+            <div class="field-group">
+              <label class="field-label" for="videoPromptInput">Сценарий видео <span class="opt-tag">опционально</span></label>
+              <input
+                id="videoPromptInput"
+                type="text"
+                class="text-input"
+                placeholder="Напр.: плавный наезд камеры, лампа мягко загорается холодным белым светом..."
+              />
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel-footer">
+        <div id="errorBanner" class="error-banner hidden" role="alert"></div>
+        <button id="generateBtn" class="btn-primary" type="button">
+          <span class="btn-spark">✦</span>
+          <span id="generateBtnText">Сгенерировать (3 карточки)</span>
+          <span id="costPill" class="cost-pill">~$0.12</span>
+        </button>
+      </div>
+    </section>
+
+    <!-- PANEL 3: RESULTS -->
+    <section class="panel panel-results">
+      <div class="panel-header">
+        <div class="panel-title-wrap">
+          <span class="step-badge">3</span>
+          <h2>Результаты</h2>
+        </div>
+        <div class="results-filters" id="resultsFilters">
+          <button type="button" class="filter-pill active" data-filter="all">Все <span id="countAll">0</span></button>
+          <button type="button" class="filter-pill" data-filter="image">Фото <span id="countImage">0</span></button>
+          <button type="button" class="filter-pill" data-filter="video">Видео <span id="countVideo">0</span></button>
+        </div>
+      </div>
+
+      <div class="panel-body results-body">
+        <!-- Live Active Job Banner -->
+        <div id="jobProgressBanner" class="job-banner hidden">
+          <div class="job-banner-top">
+            <div class="job-banner-left">
+              <span class="mini-spinner"></span>
+              <span id="jobProgressText" class="job-status-text">Запускаю генерацию…</span>
+            </div>
+            <span id="jobProgressCounts" class="job-counts">0 / 0 · 0 сек</span>
+          </div>
+          <div class="progress-track">
+            <div id="jobProgressFill" class="progress-fill" style="width: 6%"></div>
+          </div>
+        </div>
+
+        <div id="emptyResults" class="empty-state">
+          <div class="empty-spark">✦</div>
+          <h3>Здесь появятся карточки и видео</h3>
+          <p>Загрузите фото товара слева, выберите количество карточек (1–7), при желании включите видео и нажмите <strong>«Сгенерировать»</strong>.</p>
+          <div class="empty-features">
+            <span>Серии 1–7 карточек</span>
+            <span>Видео-обложки MP4</span>
+            <span>AI-план слайдов</span>
+            <span>Сравнение До / После</span>
+          </div>
+        </div>
+
+        <div id="resultsGrid" class="results-grid"></div>
+      </div>
+    </section>
+  </main>
+
+  <!-- LIGHTBOX & BEFORE/AFTER / VIDEO MODAL -->
+  <div id="lightboxModal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" id="modalBackdrop"></div>
+    <div class="modal-card">
+      <div class="modal-header">
+        <div class="modal-meta">
+          <span id="modalModeBadge" class="meta-pill">Карточка</span>
+          <span id="modalModelBadge" class="meta-pill muted">nano-banana-2</span>
+          <span id="modalTimeBadge" class="meta-pill muted"></span>
+        </div>
+        <div class="modal-actions">
+          <button id="toggleCompareBtn" class="btn-ghost hidden" type="button">⇄ До / После</button>
+          <a id="modalDownloadBtn" class="btn-lime-sm" download>⬇ Скачать</a>
+          <button id="closeModalBtn" class="icon-close" type="button" aria-label="Закрыть">✕</button>
+        </div>
+      </div>
+
+      <div class="modal-stage">
+        <img id="modalSingleImg" class="modal-image hidden" alt="Результат генерации" />
+        <video id="modalVideoPlayer" class="modal-video hidden" controls playsinline loop></video>
+
+        <div id="compareContainer" class="compare-container hidden">
+          <img id="compareAfterImg" class="compare-img compare-after" alt="После" />
+          <div id="compareBeforeWrap" class="compare-before-wrap">
+            <img id="compareBeforeImg" class="compare-img compare-before" alt="До" />
+          </div>
+          <div id="compareHandle" class="compare-handle">
+            <div class="compare-knob">⇄</div>
+          </div>
+          <span class="compare-label label-before">До</span>
+          <span class="compare-label label-after">После</span>
+          <input id="compareSlider" type="range" min="0" max="100" value="50" class="compare-range" aria-label="Сравнение До и После" />
+        </div>
+      </div>
+
+      <details class="prompt-details">
+        <summary>Показать использованный промпт</summary>
+        <pre id="modalPromptText"></pre>
+      </details>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

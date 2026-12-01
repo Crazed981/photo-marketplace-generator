@@ -97,6 +97,9 @@ const state = {
   slideTemplates: [],
   history: [],
   resultFilter: 'all',
+  questions: [], // [{ id, label, detectedValue, options, placeholder, slideTarget, answer, skipped }]
+  analyzedSignature: '',
+  questionsReviewed: false,
   activeJobId: null,
   jobPollTimer: null,
   activeModalItem: null,
@@ -129,6 +132,19 @@ const els = {
   seriesCountPicker: document.getElementById('seriesCountPicker'),
   slidesPlanDetails: document.getElementById('slidesPlanDetails'),
   slidesPlanList: document.getElementById('slidesPlanList'),
+
+  questionsCard: document.getElementById('questionsCard'),
+  skipAllInlineBtn: document.getElementById('skipAllInlineBtn'),
+  inlineQuestionsList: document.getElementById('inlineQuestionsList'),
+  askBeforeGenWrap: document.getElementById('askBeforeGenWrap'),
+  askBeforeGenToggle: document.getElementById('askBeforeGenToggle'),
+
+  clarifyModal: document.getElementById('clarifyModal'),
+  clarifyBackdrop: document.getElementById('clarifyBackdrop'),
+  closeClarifyBtn: document.getElementById('closeClarifyBtn'),
+  modalQuestionsList: document.getElementById('modalQuestionsList'),
+  clarifySkipAllBtn: document.getElementById('clarifySkipAllBtn'),
+  clarifyConfirmBtn: document.getElementById('clarifyConfirmBtn'),
 
   imageStyleSection: document.getElementById('imageStyleSection'),
   styleChips: document.getElementById('styleChips'),
@@ -232,6 +248,19 @@ function applyTheme(theme) {
 }
 
 // --- Upload & Clipboard ---
+function getFilesSignature() {
+  return state.productFiles
+    .map((p) => `${p.file.name}:${p.file.size}:${p.file.lastModified}`)
+    .join('|');
+}
+
+function resetQuestionsState() {
+  state.questions = [];
+  state.analyzedSignature = '';
+  state.questionsReviewed = false;
+  renderQuestionsUI();
+}
+
 function addProductFiles(fileList) {
   showError('');
   const incoming = Array.from(fileList || []).filter((f) =>
@@ -249,12 +278,14 @@ function addProductFiles(fileList) {
     }
     state.productFiles.push({ file, previewUrl: URL.createObjectURL(file) });
   }
+  resetQuestionsState();
   renderProductPreviews();
 }
 
 function removeProductFile(index) {
   const removed = state.productFiles.splice(index, 1)[0];
   if (removed?.previewUrl) URL.revokeObjectURL(removed.previewUrl);
+  resetQuestionsState();
   renderProductPreviews();
 }
 
@@ -486,6 +517,9 @@ function selectMode(mode) {
 
   els.variantsGroup.classList.toggle('hidden', !meta.showVariants);
   els.modelAndVariantsRow.classList.toggle('with-variants', Boolean(meta.showVariants));
+  const supportsClarify = mode === 'series' || mode === 'card';
+  els.askBeforeGenWrap.classList.toggle('hidden', !supportsClarify);
+  renderQuestionsUI();
 
   // Video card visibility
   if (meta.forceVideo) {
@@ -630,12 +664,204 @@ function updateCtaSummary() {
   els.costPill.textContent = totalCost > 0 ? `~$${totalCost.toFixed(2)}` : '';
 }
 
+// --- Clarifying Questions (Sizes & Missing Specs) ---
+function renderQuestionsListInto(container) {
+  if (!container) return;
+  container.innerHTML = state.questions
+    .map((q, idx) => {
+      const answered = Boolean(q.answer && q.answer.trim());
+      const skipped = Boolean(q.skipped && !answered);
+      const statusText = answered
+        ? `✓ ${q.answer.trim()}`
+        : skipped
+        ? '↷ Пропущено'
+        : 'Не указано';
+      const statusClass = answered ? 'answered' : '';
+      const cardClass = answered ? 'is-answered' : skipped ? 'is-skipped' : '';
+
+      return `
+        <div class="question-item ${cardClass}" data-q-idx="${idx}">
+          <div class="question-head">
+            <span class="question-label">${escapeHtml(q.label)}</span>
+            <span class="question-status ${statusClass}" data-q-status="${idx}">${escapeHtml(statusText)}</span>
+          </div>
+          ${
+            q.detectedValue
+              ? `<div class="question-detected">На фото замечено: <strong>${escapeHtml(q.detectedValue)}</strong> — подтвердите, измените или пропустите.</div>`
+              : ''
+          }
+          <div class="question-chips">
+            ${(q.options || [])
+              .map(
+                (opt) => `
+                <button type="button" class="q-chip ${q.answer === opt ? 'active' : ''}" data-q-opt="${idx}" data-val="${escapeHtml(opt)}">
+                  ${escapeHtml(opt)}
+                </button>`
+              )
+              .join('')}
+            <button type="button" class="q-chip q-chip-skip ${skipped ? 'active' : ''}" data-q-skip="${idx}">
+              Пропустить
+            </button>
+          </div>
+          <input
+            type="text"
+            class="slide-mini-input"
+            data-q-custom="${idx}"
+            value="${escapeHtml(q.answer || '')}"
+            placeholder="${escapeHtml(q.placeholder || 'Свой вариант…')}"
+          />
+        </div>`;
+    })
+    .join('');
+
+  container.querySelectorAll('[data-q-opt]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const idx = Number(btn.dataset.qOpt);
+      const val = btn.dataset.val;
+      const q = state.questions[idx];
+      if (!q) return;
+      if (q.answer === val) {
+        q.answer = '';
+      } else {
+        q.answer = val;
+        q.skipped = false;
+      }
+      markQuestionsReviewedIfAllTouched();
+      renderQuestionsUI();
+    });
+  });
+
+  container.querySelectorAll('[data-q-skip]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const idx = Number(btn.dataset.qSkip);
+      const q = state.questions[idx];
+      if (!q) return;
+      q.answer = '';
+      q.skipped = true;
+      markQuestionsReviewedIfAllTouched();
+      renderQuestionsUI();
+    });
+  });
+
+  container.querySelectorAll('[data-q-custom]').forEach((input) => {
+    input.addEventListener('input', () => {
+      const idx = Number(input.dataset.qCustom);
+      const q = state.questions[idx];
+      if (!q) return;
+      q.answer = input.value;
+      q.skipped = false;
+      markQuestionsReviewedIfAllTouched();
+
+      // Update live visual states in place without breaking input focus
+      const card = input.closest('.question-item');
+      const statusEl = card?.querySelector(`[data-q-status="${idx}"]`);
+      const trimmed = q.answer.trim();
+      if (card) {
+        card.classList.toggle('is-answered', Boolean(trimmed));
+        card.classList.remove('is-skipped');
+      }
+      if (statusEl) {
+        statusEl.textContent = trimmed ? `✓ ${trimmed}` : 'Не указано';
+        statusEl.classList.toggle('answered', Boolean(trimmed));
+      }
+      card?.querySelectorAll('[data-q-opt]').forEach((chip) => {
+        chip.classList.toggle('active', chip.dataset.val === q.answer);
+      });
+      card?.querySelector(`[data-q-skip="${idx}"]`)?.classList.remove('active');
+
+      // Keep the sibling container (inline vs modal) synced
+      const sibling =
+        container === els.inlineQuestionsList ? els.modalQuestionsList : els.inlineQuestionsList;
+      if (sibling) {
+        const sibInput = sibling.querySelector(`[data-q-custom="${idx}"]`);
+        if (sibInput && sibInput.value !== q.answer) sibInput.value = q.answer;
+      }
+    });
+  });
+}
+
+function markQuestionsReviewedIfAllTouched() {
+  if (state.questions.length === 0) return;
+  const allHandled = state.questions.every((q) => Boolean(q.answer?.trim()) || Boolean(q.skipped));
+  if (allHandled) state.questionsReviewed = true;
+}
+
+function renderQuestionsUI() {
+  const supportsClarify = state.mode === 'series' || state.mode === 'card';
+  const showInline = supportsClarify && state.questions.length > 0;
+  els.questionsCard.classList.toggle('hidden', !showInline);
+  if (showInline) {
+    renderQuestionsListInto(els.inlineQuestionsList);
+  }
+  if (!els.clarifyModal.classList.contains('hidden')) {
+    renderQuestionsListInto(els.modalQuestionsList);
+  }
+}
+
+function skipAllQuestions() {
+  state.questions.forEach((q) => {
+    q.answer = '';
+    q.skipped = true;
+  });
+  state.questionsReviewed = true;
+  renderQuestionsUI();
+}
+
+function openClarifyModal() {
+  renderQuestionsListInto(els.modalQuestionsList);
+  els.clarifyModal.classList.remove('hidden');
+}
+
+function closeClarifyModal() {
+  els.clarifyModal.classList.add('hidden');
+  renderQuestionsUI();
+}
+
+function applyConfirmedSpecsToSlides() {
+  if (state.mode !== 'series') return;
+  ensureSlidesPlanLength(state.seriesCount);
+
+  for (const q of state.questions) {
+    const val = (q.answer || '').trim();
+    if (!val) continue;
+    const targetIdx =
+      state.slidesPlan
+        .slice(0, state.seriesCount)
+        .findIndex((s) => s.role === q.slideTarget) ?? -1;
+    const idx = targetIdx >= 0 ? targetIdx : Math.min(1, state.seriesCount - 1);
+    const slide = state.slidesPlan[idx];
+    if (!slide) continue;
+    if (!slide.bulletsText.toLowerCase().includes(val.toLowerCase())) {
+      const shortPrefix = /dimension|size|height|размер|габарит/i.test(`${q.id} ${q.label}`)
+        ? `Размер: ${val}`
+        : val;
+      slide.bulletsText = slide.bulletsText ? `${shortPrefix} · ${slide.bulletsText}` : shortPrefix;
+    }
+  }
+  renderSlidesPlan();
+}
+
+function collectSpecsPayload() {
+  const confirmedSpecs = [];
+  const skippedSpecs = [];
+  for (const q of state.questions) {
+    const val = (q.answer || '').trim();
+    if (val) {
+      confirmedSpecs.push({ id: q.id, label: q.label, value: val });
+    } else {
+      // Unanswered or explicitly skipped => strictly forbid hallucinating it
+      skippedSpecs.push({ id: q.id, label: q.label });
+    }
+  }
+  return { confirmedSpecs, skippedSpecs };
+}
+
 // --- AI Analyze & Plan Series ---
-async function handleAnalyzePhoto() {
-  if (state.productFiles.length === 0) return;
+async function analyzeCurrentPhotos({ silentToast = false } = {}) {
+  if (state.productFiles.length === 0) return false;
   showError('');
   els.analyzeBtn.disabled = true;
-  els.analyzeBtnText.textContent = 'Анализирую товар и строю план…';
+  els.analyzeBtnText.textContent = 'Анализирую товар и параметры…';
 
   try {
     const form = new FormData();
@@ -648,14 +874,23 @@ async function handleAnalyzePhoto() {
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Ошибка анализа');
 
-    if (data.headline) els.titleInput.value = data.headline;
+    if (data.headline && !els.titleInput.value.trim()) els.titleInput.value = data.headline;
+    else if (data.headline && !silentToast) els.titleInput.value = data.headline;
+
     if (Array.isArray(data.benefits)) {
-      els.benefitInputs.forEach((input, idx) => {
-        input.value = data.benefits[idx] || '';
-      });
+      const hasExistingBenefits = els.benefitInputs.some((i) => i.value.trim());
+      if (!hasExistingBenefits || !silentToast) {
+        els.benefitInputs.forEach((input, idx) => {
+          input.value = data.benefits[idx] || '';
+        });
+      }
     }
-    if (data.suggestedPrompt) els.promptInput.value = data.suggestedPrompt;
-    if (data.videoPrompt) els.videoPromptInput.value = data.videoPrompt;
+    if (data.suggestedPrompt && (!els.promptInput.value.trim() || !silentToast)) {
+      els.promptInput.value = data.suggestedPrompt;
+    }
+    if (data.videoPrompt && (!els.videoPromptInput.value.trim() || !silentToast)) {
+      els.videoPromptInput.value = data.videoPrompt;
+    }
 
     if (data.recommendedStyle && (state.mode === 'series' || state.mode === 'card')) {
       const list = state.presets[state.mode] || [];
@@ -677,16 +912,35 @@ async function handleAnalyzePhoto() {
         };
       });
       renderSlidesPlan();
-      els.slidesPlanDetails.open = true;
+      if (!silentToast) els.slidesPlanDetails.open = true;
     }
 
-    showToast(`Готово! Определён товар: ${data.productName || data.headline}`);
+    state.questions = Array.isArray(data.questions)
+      ? data.questions.map((q) => ({
+          ...q,
+          answer: '',
+          skipped: false
+        }))
+      : [];
+    state.analyzedSignature = getFilesSignature();
+    state.questionsReviewed = state.questions.length === 0;
+    renderQuestionsUI();
+
+    if (!silentToast) {
+      showToast(`Готово! Определён товар: ${data.productName || data.headline}`);
+    }
+    return true;
   } catch (err) {
     showError(err.message);
+    return false;
   } finally {
     els.analyzeBtn.disabled = false;
     els.analyzeBtnText.textContent = 'AI-анализ: план серии и тексты';
   }
+}
+
+async function handleAnalyzePhoto() {
+  await analyzeCurrentPhotos({ silentToast: false });
 }
 
 // --- Async Job Generation & Live Polling ---
@@ -707,6 +961,41 @@ async function handleGenerate() {
     showError('Для режима «По референсу» загрузите изображение-референс слева');
     return;
   }
+
+  // Catch missing specs (dimensions, pack qty, etc.) before generating cards/series
+  const shouldAsk =
+    els.askBeforeGenToggle.checked &&
+    (state.mode === 'series' || state.mode === 'card') &&
+    state.productFiles.length > 0;
+
+  if (shouldAsk) {
+    const currentSig = getFilesSignature();
+    if (state.analyzedSignature !== currentSig) {
+      els.generateBtn.disabled = true;
+      els.generateBtnText.textContent = 'Проверяю параметры на фото…';
+      const ok = await analyzeCurrentPhotos({ silentToast: true });
+      els.generateBtn.disabled = false;
+      updateCtaSummary();
+      if (ok && state.questions.length > 0) {
+        openClarifyModal();
+        return;
+      }
+    } else if (state.questions.length > 0 && !state.questionsReviewed) {
+      openClarifyModal();
+      return;
+    }
+  }
+
+  await submitGenerationJob();
+}
+
+async function submitGenerationJob() {
+  if (state.activeJobId) return;
+  showError('');
+
+  const meta = MODE_META[state.mode] || MODE_META.series;
+  applyConfirmedSpecsToSlides();
+  const { confirmedSpecs, skippedSpecs } = collectSpecsPayload();
 
   const form = new FormData();
   for (const item of state.productFiles) {
@@ -730,6 +1019,8 @@ async function handleGenerate() {
     JSON.stringify(els.benefitInputs.map((i) => i.value.trim()).filter(Boolean))
   );
   form.append('prompt', els.promptInput.value.trim());
+  form.append('confirmedSpecs', JSON.stringify(confirmedSpecs));
+  form.append('skippedSpecs', JSON.stringify(skippedSpecs));
 
   if (state.mode === 'series') {
     ensureSlidesPlanLength(state.seriesCount);
@@ -1111,6 +1402,27 @@ async function init() {
   els.analyzeBtn.addEventListener('click', handleAnalyzePhoto);
   els.generateBtn.addEventListener('click', handleGenerate);
 
+  els.skipAllInlineBtn.addEventListener('click', () => {
+    skipAllQuestions();
+    showToast('Уточняющие параметры пропущены — нейросеть не будет их выдумывать');
+  });
+  els.closeClarifyBtn.addEventListener('click', closeClarifyModal);
+  els.clarifyBackdrop.addEventListener('click', closeClarifyModal);
+  els.clarifySkipAllBtn.addEventListener('click', () => {
+    skipAllQuestions();
+    closeClarifyModal();
+    submitGenerationJob();
+  });
+  els.clarifyConfirmBtn.addEventListener('click', () => {
+    // Mark any untouched questions as skipped so they won't be hallucinated
+    state.questions.forEach((q) => {
+      if (!q.answer?.trim()) q.skipped = true;
+    });
+    state.questionsReviewed = true;
+    closeClarifyModal();
+    submitGenerationJob();
+  });
+
   els.resultsFilters.querySelectorAll('.filter-pill').forEach((btn) => {
     btn.addEventListener('click', () => {
       state.resultFilter = btn.dataset.filter;
@@ -1129,7 +1441,10 @@ async function init() {
     if (state.compareActive) syncCompareImageWidth();
   });
   window.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && !els.modal.classList.contains('hidden')) closeModal();
+    if (e.key === 'Escape') {
+      if (!els.clarifyModal.classList.contains('hidden')) closeClarifyModal();
+      else if (!els.modal.classList.contains('hidden')) closeModal();
+    }
   });
 
   try {

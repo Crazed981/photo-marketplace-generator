@@ -133,6 +133,21 @@
           </details>
         </div>
 
+        <!-- CLARIFYING QUESTIONS (INLINE) -->
+        <div id="questionsCard" class="questions-card hidden">
+          <div class="label-row">
+            <div class="questions-title-wrap">
+              <span class="spark-inline">✦</span>
+              <span class="field-label">Уточните параметры</span>
+            </div>
+            <button type="button" id="skipAllInlineBtn" class="text-btn">Пропустить все</button>
+          </div>
+          <p class="field-hint">
+            Указанные значения попадут на карточки точно; пропущенные — нейросеть не будет выдумывать.
+          </p>
+          <div id="inlineQuestionsList" class="questions-list"></div>
+        </div>
+
         <!-- Style Presets (for image modes) -->
         <div id="imageStyleSection" class="field-group">
           <label class="field-label">Стиль и сцена</label>
@@ -272,6 +287,10 @@
       </div>
 
       <div class="panel-footer">
+        <label class="ask-check-row" id="askBeforeGenWrap">
+          <input type="checkbox" id="askBeforeGenToggle" checked />
+          <span>Уточнять размер и недостающие параметры перед генерацией</span>
+        </label>
         <div id="errorBanner" class="error-banner hidden" role="alert"></div>
         <button id="generateBtn" class="btn-primary" type="button">
           <span class="btn-spark">✦</span>
@@ -366,6 +385,35 @@
         <summary>Показать использованный промпт</summary>
         <pre id="modalPromptText"></pre>
       </details>
+    </div>
+  </div>
+
+  <!-- CLARIFYING QUESTIONS MODAL BEFORE GENERATION -->
+  <div id="clarifyModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="clarifyModalTitle">
+    <div class="modal-backdrop" id="clarifyBackdrop"></div>
+    <div class="modal-card modal-card-narrow">
+      <div class="modal-header">
+        <div class="panel-title-wrap">
+          <span class="brand-spark">✦</span>
+          <div>
+            <h3 id="clarifyModalTitle" class="clarify-title">Уточним пару параметров?</h3>
+            <div class="clarify-sub">Чтобы нейросеть не выдумывала размеры и характеристики. Любой вопрос можно пропустить.</div>
+          </div>
+        </div>
+        <button id="closeClarifyBtn" class="icon-close" type="button" aria-label="Закрыть">✕</button>
+      </div>
+
+      <div class="clarify-body">
+        <div id="modalQuestionsList" class="questions-list"></div>
+      </div>
+
+      <div class="clarify-footer">
+        <button id="clarifySkipAllBtn" class="btn-secondary" type="button">Пропустить всё и сгенерировать</button>
+        <button id="clarifyConfirmBtn" class="btn-primary btn-primary-inline" type="button">
+          <span>✦</span>
+          <span>Применить и сгенерировать</span>
+        </button>
+      </div>
     </div>
   </div>
 

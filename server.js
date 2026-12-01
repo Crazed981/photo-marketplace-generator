@@ -621,6 +621,8 @@ async function runGenerationJob(job, payload) {
     userPrompt,
     cardCount,
     slidesPlan,
+    confirmedSpecs = [],
+    skippedSpecs = [],
     includeVideo,
     videoModel,
     videoDuration,
@@ -651,10 +653,34 @@ async function runGenerationJob(job, payload) {
     const requestedSize = resolveRequestedSize(aspectRatio, quality, model);
 
     // --- PART 1: CARDS / PHOTOS ---
+    const dimensionsSkipped = (skippedSpecs || []).some((s) =>
+      /dimension|size|height|размер|габарит|высот/i.test(`${s?.id || ''} ${s?.label || ''}`)
+    );
+    const stripDimensionNoise = (str) =>
+      String(str || '')
+        .replace(/с\s+аккуратными\s+инфографическими\s+линиями\s+размеров/gi, 'с акцентом на детали и фактуру')
+        .replace(/линиями\s+размеров|стрелками\s+размеров|габаритными\s+линиями/gi, 'аккуратными выносками особенностей')
+        .trim();
+
     if (mode === 'series' && cardCount > 0) {
       const slides = Array.from({ length: cardCount }, (_, idx) => {
         const custom = Array.isArray(slidesPlan) ? slidesPlan[idx] : null;
         const tpl = SERIES_SLIDE_TEMPLATES[idx % SERIES_SLIDE_TEMPLATES.length];
+        let slideBullets =
+          Array.isArray(custom?.bullets) && custom.bullets.length > 0
+            ? custom.bullets
+            : idx === 0
+            ? benefits
+            : tpl.defaultBullets;
+        let sceneHint = custom?.sceneHint || '';
+
+        if (dimensionsSkipped) {
+          slideBullets = slideBullets.filter(
+            (b) => !/(размер|габарит|высот|ширин|\d+\s*[×xх]\s*\d+|\b\d+[\.,]?\d*\s*(см|мм)\b)/i.test(String(b))
+          );
+          sceneHint = stripDimensionNoise(sceneHint);
+        }
+
         return {
           role: custom?.role || tpl.role,
           roleLabel: custom?.roleLabel || tpl.roleLabel,
@@ -664,13 +690,8 @@ async function runGenerationJob(job, payload) {
               : idx === 0
               ? title || ''
               : tpl.defaultHeadline,
-          bullets:
-            Array.isArray(custom?.bullets) && custom.bullets.length > 0
-              ? custom.bullets
-              : idx === 0
-              ? benefits
-              : tpl.defaultBullets,
-          sceneHint: custom?.sceneHint || ''
+          bullets: slideBullets,
+          sceneHint
         };
       });
 
@@ -698,6 +719,8 @@ async function runGenerationJob(job, payload) {
           globalTitle: title,
           globalBenefits: benefits,
           userPrompt,
+          confirmedSpecs,
+          skippedSpecs,
           hasStyleAnchor: hasAnchor,
           productImageCount: hasAnchor
             ? Math.min(productFiles.length, 3)
@@ -796,6 +819,8 @@ async function runGenerationJob(job, payload) {
         title,
         benefits,
         userPrompt,
+        confirmedSpecs,
+        skippedSpecs,
         hasReference: mode === 'reference' && refFiles.length > 0,
         productImageCount:
           mode === 'reference' && refFiles.length > 0
@@ -1041,7 +1066,7 @@ app.post('/api/analyze', upload.array('image', 2), async (req, res) => {
     );
 
     const systemPrompt = `Ты — опытный арт-директор карточек товаров для Wildberries и Ozon (как Aidentika).
-Проанализируй фото товара (внимательно считай все характеристики, бренд, мощность, цоколь, цифры на корпусе и упаковке) и верни СТРОГО валидный JSON без markdown-обёрток:
+Проанализируй фото товара и верни СТРОГО валидный JSON без markdown-обёрток:
 {
   "productName": "короткое название товара (2-4 слова)",
   "headline": "цепляющий заголовок обложки (до 4 слов)",
@@ -1049,6 +1074,16 @@ app.post('/api/analyze', upload.array('image', 2), async (req, res) => {
   "suggestedPrompt": "общее пожелание к стилю, цветам и свету серии (1 предложение на русском)",
   "recommendedStyle": "один из: studio-minimal | premium-dark | warm-interior | eco-nature | tech-neon | pastel-pop",
   "videoPrompt": "короткий сценарий для 5-секундной видео-обложки товара (1 предложение на русском)",
+  "questions": [
+    {
+      "id": "dimensions",
+      "label": "Указать размеры / габариты товара?",
+      "detectedValue": "если размер/высота явно видны на фото или скриншоте, укажи их здесь, иначе пустая строка",
+      "options": ["3-4 реалистичных варианта для этого товара на русском, например 10×10×15 см"],
+      "placeholder": "Свой размер, напр. 15 × 10 × 18 см",
+      "slideTarget": "specs"
+    }
+  ],
   "slides": [
     {
       "role": "role из списка ниже",
@@ -1059,7 +1094,10 @@ app.post('/api/analyze', upload.array('image', 2), async (req, res) => {
     }
   ]
 }
-Сформируй ровно ${slideCount} слайд(ов) в массиве "slides" по ролям:
+ВАЖНЫЕ ПРАВИЛА:
+1. В "questions" сформируй 2–4 коротких уточняющих вопроса по важным характеристикам, которые стоит подтвердить у продавца перед генерацией. ПЕРВЫМ вопросом ВСЕГДА добавь "dimensions" (размеры / габариты товара). Если на фото/скриншоте видны цифры размеров (например, из 3D-программы или коробки), вынеси их в detectedValue и первым элементом options, чтобы пользователь мог подтвердить, поправить или пропустить! Остальные 1–3 вопроса подбери под категорию товара (например: материал, количество в комплекте, цоколь/мощность, вес/объём, гарантия).
+2. В "benefits" и "slides" НЕ подставляй выдуманные или неподтверждённые габариты (см/мм), вес или количество штук и НЕ пиши в sceneHint про «линии размеров» — до подтверждения пользователем описывай только реально видимые особенности и преимущества.
+3. Сформируй ровно ${slideCount} слайд(ов) в массиве "slides" по ролям:
 ${rolesList}`;
 
     const userContent = [
@@ -1116,6 +1154,35 @@ ${rolesList}`;
     }
 
     const parsed = JSON.parse(jsonMatch[0]);
+    let questions = Array.isArray(parsed.questions)
+      ? parsed.questions
+          .filter((q) => q && q.label)
+          .slice(0, 4)
+          .map((q, i) => ({
+            id: String(q.id || `q_${i + 1}`),
+            label: String(q.label).trim(),
+            detectedValue: String(q.detectedValue || '').trim(),
+            options: Array.isArray(q.options)
+              ? q.options.map((o) => String(o || '').trim()).filter(Boolean).slice(0, 4)
+              : [],
+            placeholder: String(q.placeholder || 'Свой вариант…').trim(),
+            slideTarget: String(q.slideTarget || 'specs').trim()
+          }))
+      : [];
+
+    // Guarantee a dimensions/size question is always offered so user can confirm, edit, or skip
+    if (!questions.some((q) => /dimension|size|height|размер|габарит|высот/i.test(`${q.id} ${q.label}`))) {
+      questions.unshift({
+        id: 'dimensions',
+        label: 'Указать размеры / габариты товара?',
+        detectedValue: '',
+        options: ['10 × 10 см', '15 × 12 см', '20 × 15 см'],
+        placeholder: 'Например: 15 × 10 × 18 см',
+        slideTarget: 'specs'
+      });
+      questions = questions.slice(0, 4);
+    }
+
     res.json({
       productName: parsed.productName || '',
       headline: parsed.headline || parsed.productName || '',
@@ -1123,6 +1190,7 @@ ${rolesList}`;
       suggestedPrompt: parsed.suggestedPrompt || '',
       recommendedStyle: parsed.recommendedStyle || 'studio-minimal',
       videoPrompt: parsed.videoPrompt || '',
+      questions,
       slides: Array.isArray(parsed.slides) ? parsed.slides.slice(0, 7) : []
     });
   } catch (err) {
@@ -1176,6 +1244,26 @@ app.post(
         try {
           const parsed = JSON.parse(req.body.slidesPlan);
           if (Array.isArray(parsed)) slidesPlan = parsed;
+        } catch {
+          // ignore
+        }
+      }
+
+      let confirmedSpecs = [];
+      if (req.body.confirmedSpecs) {
+        try {
+          const parsed = JSON.parse(req.body.confirmedSpecs);
+          if (Array.isArray(parsed)) confirmedSpecs = parsed;
+        } catch {
+          // ignore
+        }
+      }
+
+      let skippedSpecs = [];
+      if (req.body.skippedSpecs) {
+        try {
+          const parsed = JSON.parse(req.body.skippedSpecs);
+          if (Array.isArray(parsed)) skippedSpecs = parsed;
         } catch {
           // ignore
         }
@@ -1241,6 +1329,8 @@ app.post(
         userPrompt,
         cardCount,
         slidesPlan,
+        confirmedSpecs,
+        skippedSpecs,
         includeVideo,
         videoModel,
         videoDuration,
